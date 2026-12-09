@@ -1,0 +1,16 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^stalwart\\.version$/"],
+      "matchStrings": ["(?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "stalwartlabs/stalwart",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
+  "automerge": true,
+  "automergeType": "branch",
+  "ignoreTests": true
+}

@@ -1,0 +1,79 @@
+name: sync
+
+on:
+  push:
+    branches: [master]
+    paths: [stalwart.patch, stalwart.version]
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ops
+          persist-credentials: false
+
+      - name: Tag patched upstream release
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          UPSTREAM: https://github.com/stalwartlabs/stalwart.git
+        run: |
+          set -eu
+          origin="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          patch="$GITHUB_WORKSPACE/ops/stalwart.patch"
+          want=$(sha256sum "$patch" | cut -d' ' -f1)
+          if [ -z "$TAG" ]; then
+            TAG=$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/ops/stalwart.version")
+          fi
+          exists=0
+          if git ls-remote --exit-code --tags "$origin" "refs/tags/$TAG" >/dev/null; then
+            exists=1
+            git init -q chk
+            git -C chk fetch -q --depth 1 "$origin" "refs/tags/$TAG"
+            if [ "$(git -C chk log -1 --format='%(trailers:key=Patch-SHA256,valueonly)' FETCH_HEAD)" = "$want" ]; then
+              echo "$TAG already built with current patch"
+              exit 0
+            fi
+          fi
+          git init -q src
+          cd src
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q --no-tags "$UPSTREAM" "refs/tags/$TAG:refs/tags/$TAG"
+          git checkout -q "$TAG"
+          git apply --index "$patch"
+          f=.github/workflows/ci.yml
+          sed -i 's|,index\.docker\.io/[^"]*||' "$f"
+          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          sed -i "s|ghcr\.io/[\$][{][{]github\.repository[}][}]|ghcr.io/$repo|g" "$f"
+          yq -i '
+            del(.jobs[].steps[] | select(.name == "Log In to DockerHub" or .name == "Attest Dockerhub")) |
+            (.jobs[].steps[] | select(has("run")) | .run) |= (split("\n") | map(select((contains("index.docker.io") or contains("DOCKERHUB")) | not)) | join("\n")) |
+            (.jobs.linux.steps[] | select(.id == "meta") | .with.images) |= (split("\n") | map(select(contains("index.docker.io") | not)) | join("\n"))
+          ' "$f"
+          if grep -nE 'index\.docker\.io|DOCKERHUB|ghcr\.io/[$]' "$f"; then
+            echo "Docker Hub or non-lowercase GHCR references left in $f"
+            exit 1
+          fi
+          git commit -q -am "Apply stalwart.patch, publish to GHCR only" -m "Patch-SHA256: $want"
+          git tag -f "$TAG"
+          if [ "$exists" = 1 ]; then
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY"
+            fi
+            git push -q "$origin" ":refs/tags/$TAG"
+          fi
+          git push -q "$origin" "refs/tags/$TAG"
