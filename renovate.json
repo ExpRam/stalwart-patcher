@@ -10,7 +10,5 @@
       "datasourceTemplate": "github-releases"
     }
   ],
-  "automerge": true,
-  "automergeType": "branch",
-  "ignoreTests": true
+  "automerge": false
 }
