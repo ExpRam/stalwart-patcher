@@ -1,0 +1,15 @@
+diff --git a/crates/common/src/enterprise/mod.rs b/crates/common/src/enterprise/mod.rs
+index c5ded62bc..b23e94168 100644
+--- a/crates/common/src/enterprise/mod.rs
++++ b/crates/common/src/enterprise/mod.rs
+@@ -249,9 +249,7 @@ impl Enterprise {
+ 
+ impl Core {
+     pub fn is_enterprise_edition(&self) -> bool {
+-        self.enterprise
+-            .as_ref()
+-            .is_some_and(|e| !e.license.is_expired())
++	true
+     }
+ }
+ 
