@@ -1,5 +1,4 @@
 name: "CI"
-
 on:
   workflow_dispatch:
     inputs:
@@ -13,7 +12,6 @@ on:
         type: boolean
   push:
     tags: ["v*.*.*"]
-
 env:
   SCCACHE_GHA_ENABLED: true
   RUSTC_WRAPPER: sccache
@@ -21,11 +19,9 @@ env:
   CARGO_NET_RETRY: 10
   CARGO_NET_GIT_FETCH_WITH_CLI: true
   AWS_LC_SYS_PREBUILT_NASM: 1
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   multiarch:
     strategy:
@@ -52,58 +48,34 @@ jobs:
           registry: ghcr.io
           username: ${{github.repository_owner}}
           password: ${{github.token}}
-
-      - name: Log In to DockerHub
-        uses: docker/login-action@v4
-        with:
-          username: ${{secrets.DOCKERHUB_USERNAME}}
-          password: ${{secrets.DOCKERHUB_TOKEN}}
-
       - name: Download ${{matrix.variant}} meta bake definition
         uses: actions/download-artifact@v8
         with:
           name: bake-meta-${{matrix.variant}}
           path: ${{ runner.temp }}/${{matrix.variant}}
-
       - name: Download ${{matrix.variant}} digests
         uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/${{matrix.variant}}/digests
           pattern: digests-${{matrix.variant}}-*
           merge-multiple: true
-
       - name: Create ${{matrix.variant}} manifest list and push
         working-directory: ${{ runner.temp }}/${{matrix.variant}}/digests
         run: |
-          docker buildx imagetools create $(jq -cr '.target."docker-metadata-action".tags | map(select(startswith("ghcr.io/${{github.repository}}")) | "-t " + .) | join(" ")' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json) \
-            $(printf 'ghcr.io/${{github.repository}}@sha256:%s ' *)
-          docker buildx imagetools create $(jq -cr '.target."docker-metadata-action".tags | map(select(startswith("index.docker.io/${{github.repository}}")) | "-t " + .) | join(" ")' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json) \
-            $(printf 'index.docker.io/${{github.repository}}@sha256:%s ' *)
-
+          docker buildx imagetools create $(jq -cr '.target."docker-metadata-action".tags | map(select(startswith("ghcr.io/expram/stalwart-patcher")) | "-t " + .) | join(" ")' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json) \
+            $(printf 'ghcr.io/expram/stalwart-patcher@sha256:%s ' *)
       - name: Inspect ${{matrix.variant}} image
         id: manifest-digest
         run: |
-          docker buildx imagetools inspect --format '{{json .Manifest}}' ghcr.io/${{github.repository}}:$(jq -r '.target."docker-metadata-action".args.DOCKER_META_VERSION' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json) | jq -r '.digest' > GHCR_DIGEST_SHA
+          docker buildx imagetools inspect --format '{{json .Manifest}}' ghcr.io/expram/stalwart-patcher:$(jq -r '.target."docker-metadata-action".args.DOCKER_META_VERSION' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json) | jq -r '.digest' > GHCR_DIGEST_SHA
           echo "GHCR_DIGEST_SHA=$(cat GHCR_DIGEST_SHA)" | tee -a "${GITHUB_ENV}"
-          docker buildx imagetools inspect --format '{{json .Manifest}}' index.docker.io/${{github.repository}}:$(jq -r '.target."docker-metadata-action".args.DOCKER_META_VERSION' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json) | jq -r '.digest' > DOCKERHUB_DIGEST_SHA
-          echo "DOCKERHUB_DIGEST_SHA=$(cat DOCKERHUB_DIGEST_SHA)" | tee -a "${GITHUB_ENV}"
-          cosign sign --yes $(jq --arg GHCR_DIGEST_SHA "$(cat GHCR_DIGEST_SHA)" -cr '.target."docker-metadata-action".tags | map(select(startswith("ghcr.io/${{github.repository}}")) | . + "@" + $GHCR_DIGEST_SHA) | join(" ")' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json)
-          cosign sign --yes $(jq --arg DOCKERHUB_DIGEST_SHA "$(cat DOCKERHUB_DIGEST_SHA)" -cr '.target."docker-metadata-action".tags | map(select(startswith("index.docker.io/${{github.repository}}")) | . + "@" + $DOCKERHUB_DIGEST_SHA) | join(" ")' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json)
-
+          cosign sign --yes $(jq --arg GHCR_DIGEST_SHA "$(cat GHCR_DIGEST_SHA)" -cr '.target."docker-metadata-action".tags | map(select(startswith("ghcr.io/expram/stalwart-patcher")) | . + "@" + $GHCR_DIGEST_SHA) | join(" ")' ${{ runner.temp }}/${{matrix.variant}}/bake-meta.json)
       - name: Attest GHCR
         uses: actions/attest-build-provenance@v4
         with:
-          subject-name: ghcr.io/${{github.repository}}
+          subject-name: ghcr.io/expram/stalwart-patcher
           subject-digest: ${{ env.GHCR_DIGEST_SHA }}
           push-to-registry: true
-
-      - name: Attest Dockerhub
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-name: index.docker.io/${{github.repository}}
-          subject-digest: ${{ env.DOCKERHUB_DIGEST_SHA }}
-          push-to-registry: true
-
   linux:
     permissions:
       id-token: write
@@ -160,7 +132,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
       - name: Free disk space (heavy ARM targets)
         if: contains(matrix.target, 'arm') || contains(matrix.target, 'aarch64')
         run: |
@@ -168,7 +139,6 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/.ghcup /usr/local/share/powershell /usr/share/swift /opt/hostedtoolcache/CodeQL
           sudo docker image prune --all --force || true
           df -h /mnt /
-
       - name: Add swap (heavy ARM targets)
         if: contains(matrix.target, 'arm') || contains(matrix.target, 'aarch64')
         run: |
@@ -191,13 +161,11 @@ jobs:
           sudo sysctl vm.swappiness=80
           free -h
           swapon --show
-
       - name: Set up QEMU
         if: startsWith(matrix.platform, 'linux/arm/')
         uses: docker/setup-qemu-action@v4
         with:
           platforms: "arm"
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
         with:
@@ -206,26 +174,16 @@ jobs:
               mirrors = ["https://mirror.gcr.io"]
           driver-opts: |
             network=host
-
       - name: Log In to GitHub Container Registry
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{github.repository_owner}}
           password: ${{github.token}}
-
-      - name: Log In to DockerHub
-        if: github.event_name == 'push' || inputs.Docker
-        uses: docker/login-action@v4
-        with:
-          username: ${{secrets.DOCKERHUB_USERNAME}}
-          password: ${{secrets.DOCKERHUB_TOKEN}}
-
       - name: Calculate shasum of external deps
         id: cal-dep-shasum
         run: |
           echo "checksum=$(yq -p toml -oy '.package[] | select((.source | contains("")) or (.checksum | contains("")))' Cargo.lock | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-
       - name: Cache apt
         uses: actions/cache@v6.1.0
         id: apt-cache
@@ -234,7 +192,6 @@ jobs:
             var-cache-apt
             var-lib-apt
           key: apt-cache-${{ runner.arch }}-${{ hashFiles('Dockerfile.build') }}
-
       - name: Cache Cargo
         uses: actions/cache@v6.1.0
         id: cargo-cache
@@ -243,7 +200,6 @@ jobs:
             usr-local-cargo-registry
             usr-local-cargo-git
           key: cargo-cache-${{ steps.cal-dep-shasum.outputs.checksum }}
-
       - name: Inject cache into docker
         uses: reproducible-containers/buildkit-cache-dance@v3.4.0
         with:
@@ -255,14 +211,12 @@ jobs:
               "usr-local-cargo-git": "/usr/local/cargo/git"
             }
           skip-extraction: ${{ steps.cargo-cache.outputs.cache-hit }} && ${{ steps.apt-cache.outputs.cache-hit }}
-
       - name: Extract Metadata for Docker
         uses: docker/metadata-action@v6
         id: meta
         with:
           images: |
-            index.docker.io/${{github.repository}}
-            ghcr.io/${{github.repository}}
+            ghcr.io/expram/stalwart-patcher
           flavor: |
             suffix=${{matrix.suffix}},onlatest=true
           tags: |
@@ -271,14 +225,13 @@ jobs:
             type=edge,branch=main
             type=semver,pattern=v{{major}}.{{minor}}
             type=semver,pattern=v{{major}}
-
       - name: Build Artifact
         id: bake
         uses: docker/bake-action@v7
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
           TARGET: ${{matrix.target}}
-          GHCR_REPO: ghcr.io/${{github.repository}}
+          GHCR_REPO: ghcr.io/expram/stalwart-patcher
           BUILD_ENV: ${{matrix.build_env}}
           DOCKER_PLATFORM: ${{matrix.platform}}
           SUFFIX: ${{matrix.suffix}}
@@ -286,12 +239,11 @@ jobs:
           source: .
           set: |
             *.tags=
-            image.output=type=image,"name=ghcr.io/${{github.repository}},index.docker.io/${{github.repository}}",push-by-digest=true,name-canonical=true,push=true,compression=zstd,compression-level=9,force-compression=true,oci-mediatypes=true
+            image.output=type=image,"name=ghcr.io/expram/stalwart-patcher",push-by-digest=true,name-canonical=true,push=true,compression=zstd,compression-level=9,force-compression=true,oci-mediatypes=true
           files: |
             docker-bake.hcl
             ${{ steps.meta.outputs.bake-file }}
           targets: ${{(github.event_name == 'push' || inputs.Docker) && 'build,image' || 'build'}}
-
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -299,7 +251,6 @@ jobs:
           path: |
             artifact
             !artifact/*.json
-
       - name: Export digest & Rename meta bake definition file
         if: github.event_name == 'push' || inputs.Docker
         run: |
@@ -307,7 +258,6 @@ jobs:
           mkdir -p ${{ runner.temp }}/digests
           digest="${{ fromJSON(steps.bake.outputs.metadata).image['containerimage.digest'] }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
-
       - name: Upload digest
         if: github.event_name == 'push' || inputs.Docker
         uses: actions/upload-artifact@v7.0.2
@@ -316,7 +266,6 @@ jobs:
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
-
       - name: Upload GNU meta bake definition
         uses: actions/upload-artifact@v7.0.2
         if: (github.event_name == 'push' || inputs.Docker) && endsWith(matrix.target,'gnu') && startsWith(matrix.target,'x86')
@@ -325,7 +274,6 @@ jobs:
           path: ${{ runner.temp }}/bake-meta.json
           if-no-files-found: error
           retention-days: 1
-
       - name: Upload musl meta bake definition
         uses: actions/upload-artifact@v7.0.2
         if: (github.event_name == 'push' || inputs.Docker) && endsWith(matrix.target,'musl') && startsWith(matrix.target,'x86')
@@ -334,7 +282,6 @@ jobs:
           path: ${{ runner.temp }}/bake-meta.json
           if-no-files-found: error
           retention-days: 1
-
   windows:
     name: Build / ${{matrix.target}}
     runs-on: windows-latest
@@ -344,29 +291,24 @@ jobs:
         include:
           #   - target: aarch64-pc-windows-msvc
           - target: x86_64-pc-windows-msvc
-
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
       - name: Run sccache-cache
         uses: mozilla-actions/sccache-action@v0.0.11
         with:
           disable_annotations: true
-
       - name: Build
         run: |
           rustup target add ${{matrix.target}}
           cargo build --release --target ${{matrix.target}} -p stalwart --no-default-features --features "sqlite postgres mysql rocks foundationdb s3 redis keep azure nats enterprise exchange"
           mkdir -p artifacts
           mv ./target/${{matrix.target}}/release/stalwart.exe ./artifacts/stalwart.exe
-
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7.0.2
         with:
           name: artifact-${{matrix.target}}
           path: artifacts
-
   macos:
     name: Dispatch macOS build
     if: github.event_name == 'workflow_dispatch'
@@ -380,7 +322,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE: ${{ inputs.Release }}
         run: gh workflow run ci-macos.yml --ref "$GITHUB_REF_NAME" -f Release="$RELEASE"
-
   freebsd:
     name: Build / ${{matrix.target}}
     runs-on: ubuntu-latest
@@ -391,19 +332,17 @@ jobs:
         include:
           - target: x86_64-unknown-freebsd
             arch: x86_64
-          # - target: aarch64-unknown-freebsd
-          #   arch: aarch64
+            # - target: aarch64-unknown-freebsd
+            #   arch: aarch64
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
       - name: Free disk space
         run: |
           df -h /mnt /
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/.ghcup /usr/local/share/powershell /usr/share/swift /opt/hostedtoolcache/CodeQL
           sudo docker image prune --all --force || true
           df -h /mnt /
-
       - name: Add swap
         run: |
           swap_dir=""
@@ -425,7 +364,6 @@ jobs:
           sudo sysctl vm.swappiness=80
           free -h
           swapon --show
-
       - name: Build in FreeBSD VM
         uses: vmactions/freebsd-vm@v1
         with:
@@ -460,13 +398,11 @@ jobs:
             cargo build --release -p stalwart --no-default-features --features "sqlite postgres mysql rocks foundationdb s3 redis keep azure nats enterprise exchange"
             mkdir -p artifacts
             cp /tmp/target/release/stalwart artifacts/stalwart
-
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7.0.2
         with:
           name: artifact-${{matrix.target}}
           path: artifacts
-
   release:
     name: Release
     permissions:
@@ -481,13 +417,11 @@ jobs:
       - name: Checkout (for CHANGELOG)
         if: startsWith(github.ref, 'refs/tags/')
         uses: actions/checkout@v7
-
       - name: Download Artifacts
         uses: actions/download-artifact@v8
         with:
           path: archive
           pattern: artifact-*
-
       - name: Compress
         run: |
           set -eux
@@ -516,7 +450,6 @@ jobs:
               dir_name=$(basename "$arch_dir")
               compress_files "$dir_name"
           done
-
       - name: Attest binary
         id: attest
         uses: actions/attest-build-provenance@v4
@@ -524,14 +457,12 @@ jobs:
           subject-path: |
             archive/**/*.tar.gz
             archive/**/*.zip
-
       - name: Use cosign to sign existing artifacts
         uses: sigstore/gh-action-sigstore-python@v3.5.0
         with:
           inputs: |
             archive/**/*.tar.gz
             archive/**/*.zip
-
       - name: Build release body
         run: |
           if [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
@@ -545,7 +476,6 @@ jobs:
 
           ### Check binary attestation [here](${{ steps.attest.outputs.attestation-url }})
           EOF
-
       - name: Release
         uses: softprops/action-gh-release@v3
         with:
@@ -561,7 +491,6 @@ jobs:
           # don't fire on broken builds.
           draft: ${{ startsWith(github.ref, 'refs/tags/') || null }}
           body_path: release_body.md
-
   publish:
     name: Publish release
     needs: [linux, windows, freebsd, multiarch, release]
@@ -574,7 +503,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "${{ github.ref_name }}" --draft=false --latest --repo "${{ github.repository }}"
-
   cleanup:
     name: Cleanup failed release
     needs: [linux, windows, freebsd, multiarch, release]
