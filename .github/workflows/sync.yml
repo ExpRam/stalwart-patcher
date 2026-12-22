@@ -25,7 +25,8 @@ jobs:
           path: ops
           persist-credentials: false
 
-      - name: Tag patched upstream release
+      - name: Tag upstream release for GHCR
+        shell: bash
         env:
           TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
@@ -33,28 +34,60 @@ jobs:
         run: |
           set -eu
           origin="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          patch="$GITHUB_WORKSPACE/ops/stalwart.patch"
-          want=$(sha256sum "$patch" | cut -d' ' -f1)
-          if [ -z "$TAG" ]; then
-            TAG=$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/ops/stalwart.version")
+          current=$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/ops/stalwart.version")
+          TAG=${TAG:-$current}
+
+          version_key() {
+            local version=${1#v}
+            version=${version%%+*}
+            if [[ ! $version =~ ^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid version: $1" >&2
+              return 1
+            fi
+            printf '%s\n' "${version/-/\~}"
+          }
+          target_version=$(version_key "$TAG")
+          current_version=$(version_key "$current")
+          apply_patch=1
+          if dpkg --compare-versions "$target_version" lt "$current_version"; then
+            apply_patch=0
+            echo "$TAG is older than $current, skipping stalwart.patch"
           fi
+
           exists=0
           if git ls-remote --exit-code --tags "$origin" "refs/tags/$TAG" >/dev/null; then
-            exists=1
-            git init -q chk
-            git -C chk fetch -q --depth 1 "$origin" "refs/tags/$TAG"
-            if [ "$(git -C chk log -1 --format='%(trailers:key=Patch-SHA256,valueonly)' FETCH_HEAD)" = "$want" ]; then
-              echo "$TAG already built with current patch"
+            if [ "$apply_patch" = 0 ]; then
+              echo "$TAG already exists, leaving tag and release unchanged"
               exit 0
             fi
+            exists=1
+          else
+            status=$?
+            [ "$status" = 2 ] || exit "$status"
           fi
+
+          if [ "$apply_patch" = 1 ]; then
+            patch="$GITHUB_WORKSPACE/ops/stalwart.patch"
+            want=$(sha256sum "$patch" | cut -d' ' -f1)
+            if [ "$exists" = 1 ]; then
+              git init -q chk
+              git -C chk fetch -q --depth 1 "$origin" "refs/tags/$TAG"
+              if [ "$(git -C chk log -1 --format='%(trailers:key=Patch-SHA256,valueonly)' FETCH_HEAD)" = "$want" ]; then
+                echo "$TAG already built with current patch"
+                exit 0
+              fi
+            fi
+          fi
+
           git init -q src
           cd src
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch -q --no-tags "$UPSTREAM" "refs/tags/$TAG:refs/tags/$TAG"
           git checkout -q "$TAG"
-          git apply --index "$patch"
+          if [ "$apply_patch" = 1 ]; then
+            git apply --index "$patch"
+          fi
           f=.github/workflows/ci.yml
           sed -i 's|,index\.docker\.io/[^"]*||' "$f"
           repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
@@ -68,7 +101,11 @@ jobs:
             echo "Docker Hub or non-lowercase GHCR references left in $f"
             exit 1
           fi
-          git commit -q -am "Apply stalwart.patch, publish to GHCR only" -m "Patch-SHA256: $want"
+          if [ "$apply_patch" = 1 ]; then
+            git commit -q -am "Apply stalwart.patch, publish to GHCR only" -m "Patch-SHA256: $want"
+          else
+            git commit -q --allow-empty -am "Publish to GHCR only"
+          fi
           git tag -f "$TAG"
           if [ "$exists" = 1 ]; then
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
